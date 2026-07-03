@@ -15,14 +15,22 @@ captureScreenRecordingForScenarios: true
 
 env:
   FNB_MOCK_PORT: "3271"
+  MAINFRAME_HOST: "127.0.0.1"
+  MAINFRAME_PORT: "3270"
+  MAINFRAME_USER: "MOCKUSER"
+  MAINFRAME_PASS: "MOCKPASS"
+  DEBIAN_FRONTEND: "noninteractive"
 
 cacheKey: '{{ checksum "requirements.txt" }}'
 cacheDirectories:
   - pip_cache
 
 pre:
+  - sudo apt-get update -y
+  - sudo apt-get install -y x3270
   - pip3 install -r requirements.txt --cache-dir pip_cache
   - nohup python3 mock_server/fnb_mock_server.py > mock_server.log 2>&1 &
+  - nohup python3 mock_server/fnb_mock_tn3270.py > mock_server_tn3270.log 2>&1 &
   - sleep 3
 
 testDiscovery:
@@ -34,6 +42,7 @@ testRunnerCommand: robot --outputdir results --output output_$(basename "$test" 
 
 post:
   - cat mock_server.log
+  - cat mock_server_tn3270.log
 
 mergeArtifacts: true
 uploadArtefacts:

@@ -20,6 +20,17 @@ x3270/ws3270 binary required.
 - Each TCP connection gets a fresh, independent copy of account/user data, so
   tests never leak state into each other even when run back-to-back against
   the same mock server process.
+- `mock_server/fnb_mock_tn3270.py` is a second, separate mock: a real TN3270
+  host (actual Telnet option negotiation + 3270 data stream — EBCDIC, SBA/SF/IC
+  orders, the works), simulating a small "VBank" retail banking app (LOGON →
+  MAIN MENU → Balance Inquiry / Funds Transfer / Mini Statement). It's driven
+  by the standard `robotframework-mainframe3270` library instead of a custom
+  client, so the suites in `tests/06_tn3270_*.robot` onward use the same
+  keywords (`Open Connection`, `Write Bare In Position`, `Send Enter`,
+  `Page Should Contain String`, ...) a real mainframe QA team would use against
+  an actual z/OS host. It requires the `x3270`/`s3270` emulator binary on
+  `PATH` (see "Run on HyperExecute" below) — headless (`visible=${False}`), so
+  no X server is needed.
 
 ## Run locally
 
@@ -31,6 +42,14 @@ robot --outputdir results tests
 
 Open `results/report.html` / `results/log.html` afterwards.
 
+The `tests/06_tn3270_*.robot` suites additionally need a 3270 emulator binary
+(`x3270`/`s3270`/`ws3270`) installed and on `PATH`, plus
+`mock_server/fnb_mock_tn3270.py` running on `127.0.0.1:3270`. This repo's
+`hyperexecute.yaml` installs that binary automatically on HyperExecute's Linux
+VMs (`apt-get install -y x3270`); on Windows there is no equivalent one-line
+install, so those four suites are written and intended to be verified via
+HyperExecute rather than on a local Windows machine.
+
 ## Run on HyperExecute
 
 ```bash
@@ -38,9 +57,16 @@ Open `results/report.html` / `results/log.html` afterwards.
 ```
 
 `hyperexecute.yaml`:
-- `pre`: installs `robotframework` and starts the mock server in the
-  background on each HyperExecute VM before tests run.
-- `testDiscovery`: finds every `tests/*.robot` file.
+- `env`: `MAINFRAME_HOST`/`MAINFRAME_PORT`/`MAINFRAME_USER`/`MAINFRAME_PASS`
+  configure both the TN3270 mock's bind port/credentials and what the RF suites
+  connect with; `DEBIAN_FRONTEND=noninteractive` keeps `apt-get install` from
+  blocking on a prompt.
+- `pre`: installs `x3270` (provides the `s3270` headless binary
+  `robotframework-mainframe3270` needs), installs the Python requirements, and
+  starts *both* mock servers in the background on each HyperExecute VM before
+  tests run.
+- `testDiscovery`: finds every `tests/*.robot` file (both the plain-socket
+  suites and the TN3270 ones).
 - `autosplit` + `concurrency: 2`: distributes those files across parallel
   HyperExecute machines automatically.
 - `testRunnerCommand`: runs each discovered file with `robot`, writing a
@@ -52,25 +78,34 @@ Open `results/report.html` / `results/log.html` afterwards.
 
 ```
 hyperexecute.yaml            Orchestrator config (see above)
-requirements.txt             Python deps (robotframework only)
+requirements.txt             Python deps (robotframework, robotframework-mainframe3270)
 mock_server/
-  fnb_mock_server.py         Mock FNB mainframe (LOGON/INQUIRY/TRANSFER/HISTORY)
+  fnb_mock_server.py         Mock FNB mainframe (LOGON/INQUIRY/TRANSFER/HISTORY) - simplified ASCII protocol
+  fnb_mock_tn3270.py         Mock VBank mainframe - real TN3270 protocol (Telnet negotiation + 3270 data stream)
 libs/
-  fnb_client.py              Custom RF library: raw-socket client (Telnet-free)
+  fnb_client.py              Custom RF library for fnb_mock_server.py: raw-socket client (Telnet-free)
 resources/
-  variables.resource         Host/port/credentials/timeouts
-  common.resource            Connect / send-transaction / logon keywords
-  fnb_screens.resource       Business-level keywords (Go To Account Inquiry, ...)
+  variables.resource         fnb_mock_server.py: host/port/credentials/timeouts
+  common.resource            fnb_mock_server.py: connect / send-transaction / logon keywords
+  fnb_screens.resource       fnb_mock_server.py: business-level keywords (Go To Account Inquiry, ...)
+  tn3270_variables.resource  fnb_mock_tn3270.py: host/port/credentials + screen field coordinates
+  tn3270_common.resource     fnb_mock_tn3270.py: connect/logon/navigation keywords (Mainframe3270Library)
 tests/
-  01_login.robot             Logon success/failure, lockout after 3 bad attempts
-  02_account_inquiry.robot   Balance lookup, ownership enforcement
-  03_funds_transfer.robot    Transfers, insufficient funds, limits, bad accounts
-  04_transaction_history.robot  History listing + PF7/PF8 paging
-  05_negative_session.robot  Unauthenticated access, timeout, bad PF key, logoff
+  01_login.robot             fnb_mock_server.py: logon success/failure, lockout after 3 bad attempts
+  02_account_inquiry.robot   fnb_mock_server.py: balance lookup, ownership enforcement
+  03_funds_transfer.robot    fnb_mock_server.py: transfers, insufficient funds, limits, bad accounts
+  04_transaction_history.robot  fnb_mock_server.py: history listing + PF7/PF8 paging
+  05_negative_session.robot  fnb_mock_server.py: unauthenticated access, timeout, bad PF key, logoff
+  06_tn3270_logon.robot      fnb_mock_tn3270.py: real TN3270 LOGON screen
+  07_tn3270_account_inquiry.robot  fnb_mock_tn3270.py: balance inquiry
+  08_tn3270_funds_transfer.robot   fnb_mock_tn3270.py: transfers + insufficient-funds check
+  09_tn3270_mini_statement.robot   fnb_mock_tn3270.py: mini statement
 results/                     Robot Framework output (gitignored)
 ```
 
-## Test accounts (defined in `mock_server/fnb_mock_server.py`)
+## Test accounts
+
+`mock_server/fnb_mock_server.py` (ASCII protocol, `tests/01`-`05`):
 
 | Userid    | Password    | Accounts             | Notes                     |
 |-----------|-------------|-----------------------|---------------------------|
@@ -78,9 +113,23 @@ results/                     Robot Framework output (gitignored)
 | MDOE0002  | Passw0rd2   | 2001                  | Used for ownership checks |
 | LOCKED03  | Passw0rd3   | 3001                  | Pre-locked account        |
 
+`mock_server/fnb_mock_tn3270.py` (real TN3270, `tests/06`-`09`) — single global
+login, taken from `MAINFRAME_USER`/`MAINFRAME_PASS` (default `MOCKUSER`/`MOCKPASS`):
+
+| Account | Owner          | Balance      | Statement history |
+|---------|----------------|--------------|--------------------|
+| 1001    | JOHN Q PUBLIC  | 5,250.75     | 5 transactions     |
+| 1002    | JANE A SMITH   | 12,900.00    | none               |
+| 1003    | ACME CORP LLC  | 847,213.42   | none               |
+
 ## Extending
 
-- Add new screens/transactions to `fnb_mock_server.py`, add a matching
-  keyword to `resources/fnb_screens.resource`, then write a new
-  `tests/NN_*.robot` file — HyperExecute's `testDiscovery` picks it up
-  automatically, no YAML change needed.
+- For `fnb_mock_server.py`: add new screens/transactions to the mock, add a
+  matching keyword to `resources/fnb_screens.resource`, then write a new
+  `tests/NN_*.robot` file.
+- For `fnb_mock_tn3270.py`: add a new screen function + state transition to the
+  mock, note its field coordinates in `resources/tn3270_variables.resource`,
+  add a navigation keyword to `resources/tn3270_common.resource`, then write a
+  new `tests/NN_tn3270_*.robot` file.
+- Either way, HyperExecute's `testDiscovery` picks up new `tests/*.robot` files
+  automatically — no YAML change needed.

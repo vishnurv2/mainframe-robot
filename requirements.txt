@@ -1,1 +1,2 @@
 robotframework>=6.1.1
+robotframework-mainframe3270>=4.1
