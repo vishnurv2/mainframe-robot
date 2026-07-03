@@ -12,7 +12,11 @@ Valid User Can Log On
     Page Should Contain String    VBANK MAIN MENU
 
 Invalid Credentials Are Rejected
-    Logon To VBank    ${MAINFRAME_USER}    WRONGPASS
+    [Documentation]    The wrong password must stay within the PASSWORD field's
+    ...    8-character width (same as MOCKPASS) - a longer value would trigger a
+    ...    real 3270 field-overflow keyboard lock instead of exercising the
+    ...    mock's invalid-credentials screen.
+    Logon To VBank    ${MAINFRAME_USER}    WRONGPWD
     Page Should Contain String    INVALID USERID OR PASSWORD
     Page Should Not Contain String    VBANK MAIN MENU
 

@@ -11,8 +11,6 @@ globalTimeout: 30
 testSuiteTimeout: 30
 testSuiteStep: 10
 
-captureScreenRecordingForScenarios: true
-
 env:
   FNB_MOCK_PORT: "3271"
   MAINFRAME_HOST: "127.0.0.1"
@@ -27,7 +25,7 @@ cacheDirectories:
 
 pre:
   - sudo apt-get update -y
-  - sudo apt-get install -y x3270
+  - sudo apt-get install -y s3270
   - pip3 install -r requirements.txt --cache-dir pip_cache
   - nohup python3 mock_server/fnb_mock_server.py > mock_server.log 2>&1 &
   - nohup python3 mock_server/fnb_mock_tn3270.py > mock_server_tn3270.log 2>&1 &

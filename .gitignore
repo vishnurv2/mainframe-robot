@@ -1,5 +1,12 @@
 results/
 mock_server.log
+mock_server_tn3270.log
 *.pyc
 __pycache__/
 .pip_cache/
+
+# HyperExecute CLI run artifacts (regenerated every run)
+.hyperexecute/
+.updatedhyperexecute.yaml
+hyperexecute-cli.log
+hyperexecute-code-*.zip

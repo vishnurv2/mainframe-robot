@@ -2,8 +2,11 @@
 
 Robot Framework test suite that exercises a mocked First National Bank (FNB)
 mainframe "green screen" application, designed to run locally or be
-orchestrated in parallel by LambdaTest HyperExecute — no real z/OS host or
-x3270/ws3270 binary required.
+orchestrated in parallel by LambdaTest HyperExecute. The base suite
+(`tests/01`-`05`) needs no real z/OS host or 3270 emulator binary at all; the
+`tests/06`-`09` TN3270 suite is a second, separate mock that talks the real
+TN3270 protocol and does need the `s3270` emulator binary (installed
+automatically in `hyperexecute.yaml`'s `pre` step).
 
 ## How it works
 
@@ -46,9 +49,11 @@ The `tests/06_tn3270_*.robot` suites additionally need a 3270 emulator binary
 (`x3270`/`s3270`/`ws3270`) installed and on `PATH`, plus
 `mock_server/fnb_mock_tn3270.py` running on `127.0.0.1:3270`. This repo's
 `hyperexecute.yaml` installs that binary automatically on HyperExecute's Linux
-VMs (`apt-get install -y x3270`); on Windows there is no equivalent one-line
-install, so those four suites are written and intended to be verified via
-HyperExecute rather than on a local Windows machine.
+VMs (`apt-get install -y s3270` — note this is a *separate* Debian/Ubuntu
+package from `x3270`, not bundled inside it, and it's the one that actually
+matters here since `visible=${False}` runs headless); on Windows there is no
+equivalent one-line install, so those four suites are written and intended to
+be verified via HyperExecute rather than on a local Windows machine.
 
 ## Run on HyperExecute
 
@@ -61,10 +66,11 @@ HyperExecute rather than on a local Windows machine.
   configure both the TN3270 mock's bind port/credentials and what the RF suites
   connect with; `DEBIAN_FRONTEND=noninteractive` keeps `apt-get install` from
   blocking on a prompt.
-- `pre`: installs `x3270` (provides the `s3270` headless binary
-  `robotframework-mainframe3270` needs), installs the Python requirements, and
-  starts *both* mock servers in the background on each HyperExecute VM before
-  tests run.
+- `pre`: installs `s3270` (the headless 3270 emulator binary
+  `robotframework-mainframe3270` needs — a separate package from `x3270`,
+  which is GUI-only and would be useless on a display-less CI VM anyway),
+  installs the Python requirements, and starts *both* mock servers in the
+  background on each HyperExecute VM before tests run.
 - `testDiscovery`: finds every `tests/*.robot` file (both the plain-socket
   suites and the TN3270 ones).
 - `autosplit` + `concurrency: 2`: distributes those files across parallel
