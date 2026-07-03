@@ -1,0 +1,5 @@
+results/
+mock_server.log
+*.pyc
+__pycache__/
+.pip_cache/

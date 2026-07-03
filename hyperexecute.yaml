@@ -1,0 +1,50 @@
+---
+version: 0.1
+
+runson: linux
+autosplit: true
+concurrency: 2
+retryOnFailure: true
+maxRetries: 1
+
+globalTimeout: 30
+testSuiteTimeout: 30
+testSuiteStep: 10
+
+captureScreenRecordingForScenarios: true
+
+env:
+  FNB_MOCK_PORT: "3271"
+
+cacheKey: '{{ checksum "requirements.txt" }}'
+cacheDirectories:
+  - pip_cache
+
+pre:
+  - pip3 install -r requirements.txt --cache-dir pip_cache
+  - nohup python3 mock_server/fnb_mock_server.py > mock_server.log 2>&1 &
+  - sleep 3
+
+testDiscovery:
+  type: raw
+  mode: dynamic
+  command: find tests -name "*.robot" | sort
+
+testRunnerCommand: robot --outputdir results --output output_$(basename "$test" .robot).xml --log log_$(basename "$test" .robot).html --report NONE $test
+
+post:
+  - cat mock_server.log
+
+mergeArtifacts: true
+uploadArtefacts:
+  - name: FNB_Reports
+    path:
+      - results/**
+
+report: true
+partialReports:
+  type: json
+  location: results
+  frameworkName: robot
+
+jobLabel: [fnb-mainframe-mock, robotframework, linux, autosplit]
