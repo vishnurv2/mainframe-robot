@@ -1,53 +1,71 @@
 ---
 version: 0.1
 
+# Run all tests on Ubuntu Linux VMs (required for s3270 install)
 runson: linux
+# Automatically split discovered test files across parallel machines
 autosplit: true
-concurrency: 2
+# Number of parallel VMs to spin up
+concurrency: 5
+# Retry each failed test suite once before marking it as failed
 retryOnFailure: true
 maxRetries: 1
 
+# Record a video for each test scenario on HyperExecute
+captureScreenRecordingForScenarios: true
+
+# Timeout values in minutes
 globalTimeout: 30
 testSuiteTimeout: 30
 testSuiteStep: 10
 
+# Environment variables available to both mock servers and Robot Framework suites
 env:
-  FNB_MOCK_PORT: "3271"
+  FNB_MOCK_PORT: "3271"         # ASCII mock server port
   MAINFRAME_HOST: "127.0.0.1"
-  MAINFRAME_PORT: "3270"
+  MAINFRAME_PORT: "3270"        # TN3270 mock server port
   MAINFRAME_USER: "MOCKUSER"
   MAINFRAME_PASS: "MOCKPASS"
-  DEBIAN_FRONTEND: "noninteractive"
+  DEBIAN_FRONTEND: "noninteractive"  # Prevents apt-get from prompting during install
 
+# Cache pip packages across runs using requirements.txt as the cache key
 cacheKey: '{{ checksum "requirements.txt" }}'
 cacheDirectories:
   - pip_cache
 
+# Start both mock servers in the background before tests run.
+# HyperExecute manages these processes for the lifetime of the job.
+background:
+  - nohup python3 mock_server/fnb_mock_server.py   # ASCII mock on port 3271
+  - nohup python3 mock_server/fnb_mock_tn3270.py   # TN3270 mock on port 3270
+
+# Steps run once on each VM before test execution begins
 pre:
   - sudo apt-get update -y
-  - sudo apt-get install -y s3270
+  - sudo apt-get install -y s3270  # Headless 3270 emulator needed by TN3270 test suites
   - pip3 install -r requirements.txt --cache-dir pip_cache
-  - nohup python3 mock_server/fnb_mock_server.py > mock_server.log 2>&1 &
-  - nohup python3 mock_server/fnb_mock_tn3270.py > mock_server_tn3270.log 2>&1 &
-  - sleep 3
 
+# Dynamically discover all Robot Framework test files under tests/
 testDiscovery:
   type: raw
   mode: dynamic
   command: find tests -name "*.robot" | sort
 
-testRunnerCommand: robot --outputdir results --output output_$(basename "$test" .robot).xml --log log_$(basename "$test" .robot).html --report NONE $test
+# sleep 3 gives background mock servers time to finish starting before the first test hits them.
+# Each file gets a uniquely named output and log so partial reports can be merged later.
+testRunnerCommand: sleep 3 && robot --outputdir results --output output_$(basename "$test" .robot).xml --log log_$(basename "$test" .robot).html --report NONE $test
 
-post:
-  - cat mock_server.log
-  - cat mock_server_tn3270.log
+# Determine pass/fail from the robot command exit code only
+scenarioCommandStatusOnly: true
 
+# Merge artifacts from all parallel VMs into a single results folder
 mergeArtifacts: true
 uploadArtefacts:
   - name: FNB_Reports
     path:
       - results/**
 
+# Render a combined Robot Framework report on the HyperExecute dashboard
 report: true
 partialReports:
   type: json

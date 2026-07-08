@@ -28,6 +28,16 @@ even when they run against the same long-lived server process.
 import copy
 import socketserver
 import datetime
+import logging
+import sys
+
+logging.basicConfig(
+    stream=sys.stdout,
+    level=logging.INFO,
+    format="%(asctime)s  %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("fnb")
 
 HOST = "0.0.0.0"
 PORT = 3271
@@ -81,13 +91,15 @@ class FNBHandler(socketserver.StreamRequestHandler):
         self.session = Session()
         self.users = copy.deepcopy(USERS_TEMPLATE)
         self.accounts = copy.deepcopy(ACCOUNTS_TEMPLATE)
+        self._client = f"{self.client_address[0]}:{self.client_address[1]}"
 
     def handle(self):
-        self._send(screen("LOGON SCREEN", [
+        log.info("[ CONNECT ] %s", self._client)
+        self._send_screen("LOGON SCREEN", [
             "",
             "PLEASE ENTER TRANSACTION:  LOGON <userid> <password>",
             "",
-        ]))
+        ])
         while True:
             try:
                 raw = self.rfile.readline()
@@ -98,14 +110,20 @@ class FNBHandler(socketserver.StreamRequestHandler):
             line = raw.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
+            log.info("[ RECV    ] %-20s  << %s", self._client, line)
             try:
                 self._dispatch(line)
             except BrokenPipeError:
                 break
+        log.info("[ DISCONN ] %s  (user=%s)", self._client, self.session.user or "-")
 
     def _send(self, text):
         self.wfile.write(text.encode("utf-8"))
         self.wfile.flush()
+
+    def _send_screen(self, title, lines, footer="ENTER=SUBMIT  PF3=BACK/LOGOFF  PF7=PREV  PF8=NEXT  CLEAR=REFRESH"):
+        log.info("[ SEND    ] %-20s  >> %-30s", self._client, title)
+        self._send(screen(title, lines, footer))
 
     def _dispatch(self, line):
         parts = line.split()
@@ -119,15 +137,15 @@ class FNBHandler(socketserver.StreamRequestHandler):
         if cmd == "PF3":
             self.session.user = None
             self.session.history_account = None
-            self._send(screen("LOGON SCREEN", ["", "SESSION ENDED - PLEASE LOGON", ""]))
+            self._send_screen("LOGON SCREEN", ["", "SESSION ENDED - PLEASE LOGON", ""])
             return
 
         if cmd == "SIMULATE-TIMEOUT":
             self.session.user = None
-            self._send(screen("SESSION EXPIRED", [
+            self._send_screen("SESSION EXPIRED", [
                 "", "TRANSACTION FNB01 ABENDED - SESSION EXPIRED",
                 "PLEASE RE-LOGON", "",
-            ]))
+            ])
             return
 
         if cmd == "LOGON":
@@ -135,9 +153,9 @@ class FNBHandler(socketserver.StreamRequestHandler):
             return
 
         if self.session.user is None:
-            self._send(screen("LOGON SCREEN", [
+            self._send_screen("LOGON SCREEN", [
                 "", "PLEASE LOGON FIRST: LOGON <userid> <password>", "",
-            ]))
+            ])
             return
 
         if cmd == "MENU":
@@ -153,43 +171,43 @@ class FNBHandler(socketserver.StreamRequestHandler):
         elif cmd == "PF7":
             self._history_page(-1)
         else:
-            self._send(screen("INVALID TRANSACTION", [
+            self._send_screen("INVALID TRANSACTION", [
                 "", f"INVALID PF KEY / TRANSACTION CODE: {cmd}", "",
-            ]))
+            ])
 
     def _redraw(self):
         if self.session.user is None:
-            self._send(screen("LOGON SCREEN", ["", "LOGON <userid> <password>", ""]))
+            self._send_screen("LOGON SCREEN", ["", "LOGON <userid> <password>", ""])
         else:
             self._menu()
 
     def _logon(self, args):
         if len(args) != 2:
-            self._send(screen("LOGON SCREEN", ["", "USAGE: LOGON <userid> <password>", ""]))
+            self._send_screen("LOGON SCREEN", ["", "USAGE: LOGON <userid> <password>", ""])
             return
         userid, password = args[0].upper(), args[1]
         user = self.users.get(userid)
         if user is None:
-            self._send(screen("LOGON SCREEN", ["", "USERID NOT FOUND - RE-ENTER", ""]))
+            self._send_screen("LOGON SCREEN", ["", "USERID NOT FOUND - RE-ENTER", ""])
             return
         if user["locked"]:
-            self._send(screen("LOGON SCREEN", ["", "USERID LOCKED - CONTACT SUPPORT", ""]))
+            self._send_screen("LOGON SCREEN", ["", "USERID LOCKED - CONTACT SUPPORT", ""])
             return
         if user["password"] != password:
             user["failed_attempts"] += 1
             if user["failed_attempts"] >= MAX_LOGIN_ATTEMPTS:
                 user["locked"] = True
-                self._send(screen("LOGON SCREEN", ["", "USERID LOCKED - TOO MANY ATTEMPTS", ""]))
+                self._send_screen("LOGON SCREEN", ["", "USERID LOCKED - TOO MANY ATTEMPTS", ""])
             else:
                 remaining = MAX_LOGIN_ATTEMPTS - user["failed_attempts"]
-                self._send(screen("LOGON SCREEN", ["", f"INVALID PASSWORD - {remaining} ATTEMPT(S) REMAINING", ""]))
+                self._send_screen("LOGON SCREEN", ["", f"INVALID PASSWORD - {remaining} ATTEMPT(S) REMAINING", ""])
             return
         user["failed_attempts"] = 0
         self.session.user = userid
         self._menu()
 
     def _menu(self):
-        self._send(screen("MAIN MENU", [
+        self._send_screen("MAIN MENU", [
             "",
             f"WELCOME  {self.session.user}",
             "",
@@ -197,7 +215,7 @@ class FNBHandler(socketserver.StreamRequestHandler):
             "  2  ->  TRANSFER <from> <to> <amt>    FUNDS TRANSFER",
             "  3  ->  HISTORY <account>             TRANSACTION HISTORY",
             "",
-        ]))
+        ])
 
     def _owned_account(self, acct):
         user = self.users[self.session.user]
@@ -207,49 +225,49 @@ class FNBHandler(socketserver.StreamRequestHandler):
 
     def _inquiry(self, args):
         if len(args) != 1:
-            self._send(screen("ACCOUNT INQUIRY", ["", "USAGE: INQUIRY <account>", ""]))
+            self._send_screen("ACCOUNT INQUIRY", ["", "USAGE: INQUIRY <account>", ""])
             return
         acct = args[0]
         record = self._owned_account(acct)
         if record is None:
-            self._send(screen("ACCOUNT INQUIRY", ["", f"ACCOUNT {acct} NOT FOUND", ""]))
+            self._send_screen("ACCOUNT INQUIRY", ["", f"ACCOUNT {acct} NOT FOUND", ""])
             return
-        self._send(screen("ACCOUNT INQUIRY", [
+        self._send_screen("ACCOUNT INQUIRY", [
             "",
             f"ACCOUNT NUMBER   : {acct}",
             f"ACCOUNT OWNER    : {record['owner']}",
             f"LEDGER BALANCE   : {record['balance']:.2f}",
             f"AVAILABLE BALANCE: {record['balance']:.2f}",
             "",
-        ]))
+        ])
 
     def _transfer(self, args):
         if len(args) != 3:
-            self._send(screen("FUNDS TRANSFER", ["", "USAGE: TRANSFER <from> <to> <amount>", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", "USAGE: TRANSFER <from> <to> <amount>", ""])
             return
         from_acct, to_acct, amount_raw = args
         try:
             amount = round(float(amount_raw), 2)
         except ValueError:
-            self._send(screen("FUNDS TRANSFER", ["", "INVALID AMOUNT FORMAT", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", "INVALID AMOUNT FORMAT", ""])
             return
 
         source = self._owned_account(from_acct)
         if source is None:
-            self._send(screen("FUNDS TRANSFER", ["", f"INVALID SOURCE ACCOUNT {from_acct}", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", f"INVALID SOURCE ACCOUNT {from_acct}", ""])
             return
         target = self.accounts.get(to_acct)
         if target is None:
-            self._send(screen("FUNDS TRANSFER", ["", f"INVALID TARGET ACCOUNT {to_acct}", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", f"INVALID TARGET ACCOUNT {to_acct}", ""])
             return
         if amount <= 0:
-            self._send(screen("FUNDS TRANSFER", ["", "TRANSFER AMOUNT MUST BE POSITIVE", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", "TRANSFER AMOUNT MUST BE POSITIVE", ""])
             return
         if amount > TRANSFER_LIMIT:
-            self._send(screen("FUNDS TRANSFER", ["", f"TRANSFER LIMIT EXCEEDED - MAX {TRANSFER_LIMIT:.2f}", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", f"TRANSFER LIMIT EXCEEDED - MAX {TRANSFER_LIMIT:.2f}", ""])
             return
         if amount > source["balance"]:
-            self._send(screen("FUNDS TRANSFER", ["", "INSUFFICIENT FUNDS", ""]))
+            self._send_screen("FUNDS TRANSFER", ["", "INSUFFICIENT FUNDS", ""])
             return
 
         source["balance"] = round(source["balance"] - amount, 2)
@@ -259,22 +277,22 @@ class FNBHandler(socketserver.StreamRequestHandler):
         target["history"].append({"date": today, "desc": f"TRANSFER FROM {from_acct}", "amount": amount})
         confirmation = f"CNF{abs(hash((from_acct, to_acct, amount, today))) % 1000000:06d}"
 
-        self._send(screen("FUNDS TRANSFER", [
+        self._send_screen("FUNDS TRANSFER", [
             "",
             "TRANSFER COMPLETE",
             f"CONFIRMATION NUMBER : {confirmation}",
             f"FROM ACCOUNT {from_acct} NEW BALANCE: {source['balance']:.2f}",
             "",
-        ]))
+        ])
 
     def _history(self, args):
         if len(args) != 1:
-            self._send(screen("TRANSACTION HISTORY", ["", "USAGE: HISTORY <account>", ""]))
+            self._send_screen("TRANSACTION HISTORY", ["", "USAGE: HISTORY <account>", ""])
             return
         acct = args[0]
         record = self._owned_account(acct)
         if record is None:
-            self._send(screen("TRANSACTION HISTORY", ["", f"ACCOUNT {acct} NOT FOUND", ""]))
+            self._send_screen("TRANSACTION HISTORY", ["", f"ACCOUNT {acct} NOT FOUND", ""])
             return
         self.session.history_account = acct
         self.session.history_offset = 0
@@ -282,7 +300,7 @@ class FNBHandler(socketserver.StreamRequestHandler):
 
     def _history_page(self, direction):
         if self.session.history_account is None:
-            self._send(screen("TRANSACTION HISTORY", ["", "NO ACTIVE HISTORY VIEW - RUN HISTORY <account> FIRST", ""]))
+            self._send_screen("TRANSACTION HISTORY", ["", "NO ACTIVE HISTORY VIEW - RUN HISTORY <account> FIRST", ""])
             return
         self.session.history_offset = max(0, self.session.history_offset + direction * HISTORY_PAGE_SIZE)
         self._render_history_page()
@@ -292,7 +310,7 @@ class FNBHandler(socketserver.StreamRequestHandler):
         record = self.accounts[acct]
         entries = record["history"]
         if not entries:
-            self._send(screen("TRANSACTION HISTORY", ["", f"NO TRANSACTIONS FOUND FOR ACCOUNT {acct}", ""]))
+            self._send_screen("TRANSACTION HISTORY", ["", f"NO TRANSACTIONS FOUND FOR ACCOUNT {acct}", ""])
             return
         offset = min(self.session.history_offset, max(0, len(entries) - 1))
         page = entries[offset:offset + HISTORY_PAGE_SIZE]
@@ -300,7 +318,7 @@ class FNBHandler(socketserver.StreamRequestHandler):
         for entry in page:
             lines.append(f"{entry['date']}  {entry['desc']:<24}  {entry['amount']:>10.2f}")
         lines.append("")
-        self._send(screen("TRANSACTION HISTORY", lines))
+        self._send_screen("TRANSACTION HISTORY", lines)
 
 
 class ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -312,7 +330,7 @@ def main():
     import os
     port = int(os.environ.get("FNB_MOCK_PORT", PORT))
     server = ThreadingTCPServer((HOST, port), FNBHandler)
-    print(f"FNB mock mainframe server listening on {HOST}:{port}")
+    log.info("FNB mock mainframe server listening on %s:%s", HOST, port)
     server.serve_forever()
 
 

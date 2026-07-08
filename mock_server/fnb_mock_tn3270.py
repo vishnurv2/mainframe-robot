@@ -26,10 +26,20 @@ its own fresh copy of the account data, so this stays deterministic across
 parallel HyperExecute tasks.
 """
 
+import logging
 import os
 import socket
+import sys
 import threading
 import time
+
+logging.basicConfig(
+    stream=sys.stdout,
+    level=logging.INFO,
+    format="%(asctime)s  %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("vbank")
 
 # --------------------------------------------------------------------------- #
 # Telnet protocol constants (RFC 854 / RFC 1576 TN3270)                        #
@@ -344,8 +354,15 @@ class Session:
         # see balances mutated by another test.
         self.accounts = {acct: dict(info) for acct, info in ACCOUNTS_TEMPLATE.items()}
 
+    def _info(self, tag, msg):
+        log.info("[ %-8s] %-22s  %s", tag, f"{self.addr[0]}:{self.addr[1]}", msg)
+
+    def _debug(self, msg):
+        log.debug("[ PROTO   ] %-22s  %s", f"{self.addr[0]}:{self.addr[1]}", msg)
+
     def log(self, msg):
-        print(f"[VBANK {self.addr[0]}:{self.addr[1]}] {msg}", flush=True)
+        """Legacy calls from negotiation helpers — demoted to DEBUG."""
+        self._debug(msg)
 
     # -- negotiation -------------------------------------------------------- #
     def _iac(self, *bytes_):
@@ -388,6 +405,10 @@ class Session:
     def send(self, builder):
         """``builder`` is a zero-arg callable returning a Screen. We remember the
         screen's input-field map so the next inbound record can be decoded."""
+        name = getattr(builder, "__name__", "").replace("_screen", "").replace("_", " ").upper()
+        if not name or name == "<LAMBDA>":
+            name = f"{self.state} (error)"
+        self._info("SEND", f">> {name}")
         screen = builder()
         self.inputs = screen.inputs
         send_record(self.sock, screen.build())
@@ -417,7 +438,9 @@ class Session:
 
     def process(self, record):
         aid, fields = self.parse_record(record)
-        self.log(f"state={self.state} aid=0x{aid:02X} fields={fields}")
+        aid_name = {AID_ENTER: "ENTER", AID_CLEAR: "CLEAR", AID_PF3: "PF3"}.get(aid, f"AID-{aid:02X}")
+        field_str = "  ".join(f"{k}={v!r}" for k, v in fields.items()) if fields else "-"
+        self._info("RECV", f"<< {aid_name}  state={self.state}  {field_str}")
 
         if self.state == "LOGON":
             user = fields.get("userid", "").upper()
@@ -500,6 +523,7 @@ class Session:
 
     # -- main loop ---------------------------------------------------------- #
     def run(self):
+        self._info("CONNECT", "new connection")
         self.sock.settimeout(60)
         self.start_negotiation()
         try:
@@ -514,11 +538,12 @@ class Session:
                         self.handle_negotiation(ev)
                 if not self.started and self.term_ok and self.can_send:
                     self.started = True
-                    self.log("-> sending logon screen (negotiation complete)")
+                    self._debug("negotiation complete, sending logon screen")
                     self.send(logon_screen)
         except (ConnectionError, socket.timeout, OSError) as exc:
-            self.log(f"closing: {exc}")
+            self._debug(f"socket closed: {exc}")
         finally:
+            self._info("DISCONN", f"state={self.state}")
             try:
                 self.sock.close()
             except OSError:
@@ -532,8 +557,7 @@ def run_mock_server():
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((host, port))
     server.listen(8)
-    print(f"VBANK mock TN3270 host listening on {host}:{port} "
-          f"(user={VALID_USER})", flush=True)
+    log.info("VBANK mock TN3270 host listening on %s:%s  (user=%s)", host, port, VALID_USER)
     while True:
         client, addr = server.accept()
         client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
