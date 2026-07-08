@@ -6,14 +6,17 @@ It demonstrates how mainframe QA automation works: login, balance inquiry, funds
 
 ---
 
-## Two test tracks at a glance
+## Three test tracks at a glance
 
-| Track | Suites | Mock server | Needs `s3270`? | Runs on |
-|-------|--------|-------------|----------------|---------|
-| **ASCII** (simplified) | `tests/01` – `05` | `fnb_mock_server.py` port 3271 | No | Any OS |
-| **TN3270** (realistic) | `tests/06` – `09` | `fnb_mock_tn3270.py` port 3270 | Yes | Linux / HyperExecute |
+| Track | Suites | Mock server | Emulator | Runs on |
+|-------|--------|-------------|----------|---------|
+| **ASCII** (simplified) | `tests/01` – `05` | `fnb_mock_server.py` port 3271 | none | Any OS |
+| **TN3270** (realistic, headless) | `tests/06` – `09` | `fnb_mock_tn3270.py` port 3270 | `s3270` | Linux / HyperExecute |
+| **TN3270 GUI** (realistic, visible) | `tests/10` | `fnb_mock_tnX3270.py` port 3272 | `x3270` | HyperExecute only |
 
-> **Quick rule:** If you're on macOS or Windows, the ASCII track (01–05) works out of the box. The TN3270 track (06–09) is designed to run on HyperExecute (Linux) where `s3270` installs cleanly.
+> **Quick rule:** If you're on macOS or Windows, the ASCII track (01–05) works out of the box. The TN3270 tracks (06–10) are designed to run on HyperExecute (Linux), where `s3270`/`x3270` install cleanly. The GUI track (10) additionally needs an X display for `x3270` to render on — rather than standing up our own, it rides the display HyperExecute already provisions for `captureScreenRecordingForScenarios`, so it's written to run there rather than locally.
+
+The GUI track talks to the exact same 3270 protocol implementation as the headless track (`fnb_mock_tnX3270.py` just imports `fnb_mock_tn3270.py` and binds a second port) — the only real difference is `visible=${True}` in `resources/tn3270_gui_common.resource`, which makes `robotframework-mainframe3270` launch the real `x3270` GUI binary instead of headless `s3270`, and take a screenshot after each transaction.
 
 ---
 
@@ -21,9 +24,12 @@ It demonstrates how mainframe QA automation works: login, balance inquiry, funds
 
 - **Python 3.9+** (tested up to 3.13)
 - **pip** available on your `PATH`
-- For TN3270 suites only: `s3270` binary on `PATH`
+- For the headless TN3270 suites: `s3270` binary on `PATH`
   - Linux: `sudo apt-get install -y s3270`
   - macOS/Windows: no clean one-line install; use HyperExecute instead
+- For the GUI TN3270 suite (`tests/10`): `x3270` binary plus an X display for
+  it to render on — this track is intended to run on HyperExecute only, which
+  provides that display itself (see below)
 
 ---
 
@@ -75,15 +81,21 @@ pip install -r requirements.txt
 python mock_server/fnb_mock_server.py    # port 3271
 python mock_server/fnb_mock_tn3270.py   # port 3270
 
-# 4. Run all 9 suites
-robot --outputdir results tests
+# 4. Run the ASCII + headless TN3270 suites (tests/01-09)
+robot --outputdir results tests/01_login.robot tests/02_account_inquiry.robot \
+                             tests/03_funds_transfer.robot tests/04_transaction_history.robot \
+                             tests/05_negative_session.robot tests/06_tn3270_logon.robot \
+                             tests/07_tn3270_account_inquiry.robot tests/08_tn3270_funds_transfer.robot \
+                             tests/09_tn3270_mini_statement.robot
 ```
+
+`tests/10_x3270_gui_banking.robot` (the GUI track) isn't included here — `x3270` needs an X display to render on, which this local flow doesn't set up. Run it via HyperExecute instead (below).
 
 ---
 
-## Run on LambdaTest HyperExecute (all 9 suites, parallel)
+## Run on LambdaTest HyperExecute (all 10 suites, parallel)
 
-HyperExecute handles everything automatically: installs `s3270`, starts both mock servers, splits tests across 2 parallel VMs, and uploads results to the dashboard.
+HyperExecute handles everything automatically: installs `s3270`/`x3270`, starts all three mock servers, splits tests across parallel VMs, and uploads results to the dashboard.
 
 ```bash
 ./hyperexecute.exe --config hyperexecute.yaml --user <your-email> --key <your-access-key>
@@ -93,10 +105,13 @@ Key settings in `hyperexecute.yaml`:
 
 | Setting | Value | What it does |
 |---------|-------|--------------|
-| `runson` | `linux` | Ubuntu VM (needed for `s3270`) |
-| `concurrency` | `2` | 2 parallel machines |
+| `runson` | `linux` | Ubuntu VM (needed for `s3270`/`x3270`) |
+| `concurrency` | `5` | Parallel machines |
 | `autosplit` | `true` | Auto-distributes test files across machines |
 | `retryOnFailure` | `true` | Retries each suite once on failure |
+| `captureScreenRecordingForScenarios` | `true` | Records a native video per scenario **and** gives the VM the display `x3270` renders on for the GUI track — no separate Xvfb needed |
+
+`pre` installs the X core-font packages `x3270` needs (it uses old-style X11 bitmap fonts, and the recorded display's default font path omits them), and `testRunnerCommand` runs `xset +fp`/`xset fp rehash` before each suite to register them — otherwise `x3270` exits immediately instead of rendering.
 
 Results appear on the HyperExecute dashboard under the `FNB_Reports` artifact.
 
@@ -108,7 +123,8 @@ Results appear on the HyperExecute dashboard under the `FNB_Reports` artifact.
 mainframe-robot/
 ├── mock_server/
 │   ├── fnb_mock_server.py       Fake FNB mainframe, simplified ASCII protocol (port 3271)
-│   └── fnb_mock_tn3270.py       Fake VBank mainframe, real TN3270 protocol (port 3270)
+│   ├── fnb_mock_tn3270.py       Fake VBank mainframe, real TN3270 protocol (port 3270, headless)
+│   └── fnb_mock_tnX3270.py      Same protocol as above, port 3272, for the GUI x3270 track
 │
 ├── libs/
 │   └── fnb_client.py            Custom Robot Framework library (raw sockets, no telnetlib)
@@ -118,7 +134,9 @@ mainframe-robot/
 │   ├── common.resource          ASCII track: connect/send/logon keywords
 │   ├── fnb_screens.resource     ASCII track: business-level keywords
 │   ├── tn3270_variables.resource  TN3270 track: host, port, screen field coordinates
-│   └── tn3270_common.resource   TN3270 track: connect/logon/navigation keywords
+│   ├── tn3270_common.resource   TN3270 track: connect/logon/navigation keywords (headless)
+│   ├── tn3270_gui_variables.resource  TN3270 GUI track: adds the GUI port
+│   └── tn3270_gui_common.resource     TN3270 GUI track: connect/logon/navigation + screenshots
 │
 ├── tests/
 │   ├── 01_login.robot                   Logon success/failure, lockout after 3 bad attempts
@@ -129,7 +147,8 @@ mainframe-robot/
 │   ├── 06_tn3270_logon.robot            TN3270 logon screen
 │   ├── 07_tn3270_account_inquiry.robot  TN3270 balance inquiry
 │   ├── 08_tn3270_funds_transfer.robot   TN3270 transfers + insufficient-funds check
-│   └── 09_tn3270_mini_statement.robot   TN3270 mini statement
+│   ├── 09_tn3270_mini_statement.robot   TN3270 mini statement
+│   └── 10_x3270_gui_banking.robot       Full banking flow via real x3270 GUI, with screenshots
 │
 ├── hyperexecute.yaml            LambdaTest HyperExecute CI config
 ├── requirements.txt             Python dependencies
@@ -149,9 +168,9 @@ mainframe-robot/
 | `MDOE0002` | `Passw0rd2` | 2001 | Used for ownership checks |
 | `LOCKED03` | `Passw0rd3` | 3001 | Pre-locked account |
 
-### TN3270 track (`tests/06` – `09`)
+### TN3270 tracks (`tests/06` – `10`)
 
-Single login: `MOCKUSER` / `MOCKPASS` (configurable via env vars `MAINFRAME_USER` / `MAINFRAME_PASS`).
+Single login: `MOCKUSER` / `MOCKPASS` (configurable via env vars `MAINFRAME_USER` / `MAINFRAME_PASS`). Same accounts for both the headless (`06`-`09`) and GUI (`10`) tracks, since they're the same mock protocol on two different ports.
 
 | Account | Owner | Balance |
 |---------|-------|---------|
@@ -166,8 +185,11 @@ Single login: `MOCKUSER` / `MOCKPASS` (configurable via env vars `MAINFRAME_USER
 **`Connection refused` on port 3271 or 3270**
 The mock server isn't running. Start it in a separate terminal before running tests.
 
-**`s3270: command not found`**
-Install `s3270` (`sudo apt-get install -y s3270` on Linux). On macOS/Windows, run the TN3270 suites via HyperExecute instead.
+**`s3270: command not found` / `x3270: command not found`**
+Install `s3270` (`sudo apt-get install -y s3270` on Linux) for the headless track, or `x3270` for the GUI track. On macOS/Windows, run these suites via HyperExecute instead.
+
+**x3270 GUI track exits immediately / video comes back blank**
+Almost always a missing X core font or missing display, not a test bug. On HyperExecute, check `emulator_diag.log`-style output for a font-load error — `hyperexecute.yaml`'s `pre` installs `xfonts-base`/`xfonts-100dpi`/`xfonts-75dpi`/`fonts-dejavu-core` and `testRunnerCommand` registers them with `xset +fp` before every suite. Don't add a separate Xvfb: HyperExecute's own recorded display (from `captureScreenRecordingForScenarios`) is what the video is captured from, so a second display would just make x3270 invisible to the recorder.
 
 **Port already in use**
 Another process is on port 3270 or 3271. Find and stop it:
@@ -191,10 +213,13 @@ Make sure you're running `robot` from the repo root, not from inside `tests/`.
 2. Add a matching keyword to `resources/fnb_screens.resource`
 3. Write a new `tests/NN_*.robot` file
 
-**TN3270 track:**
+**TN3270 track (headless):**
 1. Add a new screen + state transition to `mock_server/fnb_mock_tn3270.py`
 2. Note its field coordinates in `resources/tn3270_variables.resource`
 3. Add a navigation keyword to `resources/tn3270_common.resource`
 4. Write a new `tests/NN_tn3270_*.robot` file
+
+**TN3270 GUI track:**
+New screens/transactions go in `fnb_mock_tn3270.py` and `tn3270_variables.resource` as above (`fnb_mock_tnX3270.py` reuses that logic on its own port). Add the corresponding keyword to `resources/tn3270_gui_common.resource` (with a `Take Screenshot` call) and write the test against `tests/10_x3270_gui_banking.robot` or a new `tests/NN_x3270_*.robot` file.
 
 HyperExecute's `testDiscovery` picks up new `tests/*.robot` files automatically, so no YAML change is needed.

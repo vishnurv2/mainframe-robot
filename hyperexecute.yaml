@@ -23,10 +23,14 @@ testSuiteStep: 10
 env:
   FNB_MOCK_PORT: "3271"         # ASCII mock server port
   MAINFRAME_HOST: "127.0.0.1"
-  MAINFRAME_PORT: "3270"        # TN3270 mock server port
+  MAINFRAME_PORT: "3270"        # TN3270 mock server port (headless s3270 track)
+  MAINFRAME_GUI_PORT: "3272"    # TN3270 mock server port (GUI x3270 track)
   MAINFRAME_USER: "MOCKUSER"
   MAINFRAME_PASS: "MOCKPASS"
   DEBIAN_FRONTEND: "noninteractive"  # Prevents apt-get from prompting during install
+  # No DISPLAY/Xvfb here: captureScreenRecordingForScenarios (below) already gives
+  # this VM a managed display + native recorder. x3270 renders on that display -
+  # standing up a second, unrecorded Xvfb would just make the recorded video blank.
 
 # Cache pip packages across runs using requirements.txt as the cache key
 cacheKey: '{{ checksum "requirements.txt" }}'
@@ -37,12 +41,17 @@ cacheDirectories:
 # HyperExecute manages these processes for the lifetime of the job.
 background:
   - nohup python3 mock_server/fnb_mock_server.py   # ASCII mock on port 3271
-  - nohup python3 mock_server/fnb_mock_tn3270.py   # TN3270 mock on port 3270
+  - nohup python3 mock_server/fnb_mock_tn3270.py   # TN3270 mock on port 3270 (headless s3270)
+  - nohup python3 mock_server/fnb_mock_tnX3270.py  # TN3270 mock on port 3272 (GUI x3270)
 
 # Steps run once on each VM before test execution begins
 pre:
   - sudo apt-get update -y
-  - sudo apt-get install -y s3270  # Headless 3270 emulator needed by TN3270 test suites
+  - sudo apt-get install -y s3270  # Headless 3270 emulator needed by the headless TN3270 suites
+  # GUI 3270 emulator, plus the X core-font packages it needs to render (x3270 uses
+  # old-style X11 bitmap fonts, and HyperExecute's recorded display starts with a
+  # minimal font path that omits them - without these x3270 exits immediately).
+  - sudo apt-get install -y x3270 x11-utils x11-xserver-utils xfonts-base xfonts-100dpi xfonts-75dpi fonts-dejavu-core
   - pip3 install -r requirements.txt --cache-dir pip_cache
 
 # Dynamically discover all Robot Framework test files under tests/
@@ -52,8 +61,15 @@ testDiscovery:
   command: find tests -name "*.robot" | sort
 
 # sleep 3 gives background mock servers time to finish starting before the first test hits them.
+# The `xset` calls register the X core-font dirs installed above onto whatever display
+# HyperExecute already provisioned for scenario recording, so x3270 (tests/10) can load
+# its font and actually render; harmless no-ops (`|| true`) for the other suites.
 # Each file gets a uniquely named output and log so partial reports can be merged later.
-testRunnerCommand: sleep 3 && robot --outputdir results --output output_$(basename "$test" .robot).xml --log log_$(basename "$test" .robot).html --report NONE $test
+testRunnerCommand: >
+  for d in /usr/share/fonts/X11/misc /usr/share/fonts/X11/100dpi /usr/share/fonts/X11/75dpi /usr/share/fonts/X11/Type1;
+  do [ -d "$d" ] && xset +fp "$d" 2>/dev/null || true; done;
+  xset fp rehash 2>/dev/null || true;
+  sleep 3 && robot --outputdir results --output output_$(basename "$test" .robot).xml --log log_$(basename "$test" .robot).html --report NONE $test
 
 # Determine pass/fail from the robot command exit code only
 scenarioCommandStatusOnly: true
@@ -72,4 +88,4 @@ partialReports:
   location: results
   frameworkName: robot
 
-jobLabel: [fnb-mainframe-mock, robotframework, linux, autosplit]
+jobLabel: [fnb-mainframe-mock, robotframework, linux, autosplit, x3270-gui]

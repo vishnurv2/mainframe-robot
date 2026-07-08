@@ -550,9 +550,14 @@ class Session:
                 pass
 
 
-def run_mock_server():
-    host = os.environ.get("MAINFRAME_BIND", "0.0.0.0")
-    port = int(os.environ.get("MAINFRAME_PORT", "3270"))
+def run_mock_server(host=None, port=None):
+    """Bind and serve forever. ``host``/``port`` default to the
+    ``MAINFRAME_BIND``/``MAINFRAME_PORT`` env vars so this doubles as the entry
+    point for fnb_mock_tnX3270.py, which passes its own GUI-track port instead
+    (same protocol, separate socket, so a real x3270 window and the headless
+    s3270 suite can both be connected at once)."""
+    host = host or os.environ.get("MAINFRAME_BIND", "0.0.0.0")
+    port = port or int(os.environ.get("MAINFRAME_PORT", "3270"))
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((host, port))
